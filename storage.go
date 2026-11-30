@@ -23,7 +23,7 @@ type Fix struct {
 	Time          int64   `json:"time"`
 	Protocol      string  `json:"protocol"`
 	Name          string  `json:"name"`
-	Talkgroup     uint32  `json:"talkgroup"`
+	Talkgroup     uint32  `json:"talkgroup,omitempty"`
 	Origin        string  `json:"origin"`
 	EstimatedTime bool    `json:"estimatedTime"`
 	Cached        bool    `json:"cached,omitempty"`

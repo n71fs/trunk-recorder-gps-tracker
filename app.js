@@ -22,7 +22,7 @@ let backfillGenerationStarted = false, flushTimer, maintenanceRunning = false;
 const writeBuffer = new Map();
 const metrics = { restored: 0, live: 0, recorded: 0, lastLiveAt: null, lastMessageAt: null, positionLogs: 0, unreadableLogs: 0 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const label = (p) => ({ p25: 'P25', p25_phase2: 'P25 Phase 2', dmr: 'DMR', nxdn: 'NXDN', nxdn48: 'NXDN48', nxdn96: 'NXDN96', unknown: 'Unknown', conventional: 'Conventional' }[p] || p);
+const label = (p) => ({ p25: 'P25', p25_phase2: 'P25 Phase 2', dmr: 'DMR', ltr: 'LTR / LTR-Net / Passport', nxdn: 'NXDN', nxdn48: 'NXDN48', nxdn96: 'NXDN96', unknown: 'Unknown', conventional: 'Conventional' }[p] || p);
 const alias = (p) => [radioPrefs[unitKey(p)]?.name, rec?.unitName(p.system, p.unit), rec?.hasUnitNames?.(p.system, p.unit) ? '' : p.name]
   .find((value) => typeof value === 'string' && value.trim())?.trim() || '';
 const name = (p) => alias(p) || `Unit ${p.unit}`;
@@ -50,7 +50,7 @@ function drawConnection() {
     ['Dashboard access', rec.connected ? 'Connected from this browser' : 'Disconnected; retrying'],
     ['Listening address', info?.listen || 'Checking…'],
     ['Recorder API', info?.recorderOrigin || 'Checking…'],
-    ['Recorder connection', source?.connected ? `Connected · ${source.recorderVersion || 'version unknown'}` : 'Disconnected; retrying'],
+    ['Recorder connection', source?.connected ? `Connected · ${source.recorderVersion || 'version unknown'}` : source?.connectionIssue === 'authentication' ? 'Access denied · check Recorder access token' : 'Disconnected; retrying'],
     ['Collection started', when(source?.startedMs)],
     ['Last recorder message', when(source?.lastMessageMs)],
     ['Last live GPS received', when(source?.lastLiveMs)],
@@ -287,7 +287,7 @@ else {
       metrics.lastMessageAt = Date.now();
       if (m.type === 'error') error = m.message;
       if (m.type === 'callsResult') { search.receive(m); return; }
-      if (m.type === 'log') for (const line of m.lines || []) if (line.kind === 'position') { metrics.positionLogs++; if (!/^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?) \(TG (\d+)\)$/.test(line.text || '')) metrics.unreadableLogs++; }
+      if (m.type === 'log') for (const line of m.lines || []) if (line.kind === 'position') { metrics.positionLogs++; if (!/^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)(?: \(TG (\d+)\))?$/.test(line.text || '')) metrics.unreadableLogs++; }
       store.ingest(m, { rec, receivedAt: Date.now() });
       if (m.type === 'history') recentCursor = m.next;
       if (m.type === 'hello') { error = ''; if ($('auto-backfill').checked && rec.capabilities.includes('calls') && !backfillGenerationStarted) { backfillGenerationStarted = true; searchRange(); } }

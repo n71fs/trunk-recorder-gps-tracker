@@ -36,6 +36,10 @@ jobs:
           if os.environ['GITHUB_REF_TYPE']=='tag': assert os.environ['GITHUB_REF_NAME']=='v'+m['version']
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('version='+m['version']+'\n')
           PY
+      - name: Verify latest pinned upstream release compatibility
+        run: |
+          upstream_host=$(python3 scripts/download_upstream.py /tmp/gps-upstream)
+          TR_PRO_BINARY="$upstream_host" node tests/upstream-compat.cjs
       - name: Verify interface and real plugin flows
         run: |
           set -euo pipefail

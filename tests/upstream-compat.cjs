@@ -1,0 +1,53 @@
+// Uses the actual pinned release host and its HTTP/WebSocket API; no RF hardware.
+const {spawn,spawnSync}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),net=require('node:net');
+const {randomBytes,createHash}=require('node:crypto');
+const assert=require('node:assert/strict');
+const meta=require('./fixtures/upstream.json');
+const wait=async(fn,label)=>{const end=Date.now()+20000;while(Date.now()<end){try{const v=await fn();if(v)return v}catch{}await new Promise(r=>setTimeout(r,80))}throw new Error('Timed out: '+label)};
+(async()=>{
+ const host=process.env.TR_PRO_BINARY;if(!host)throw new Error('Set TR_PRO_BINARY to the pinned release executable');
+ const pluginPath=path.resolve('bin/gps-history');
+ const data=await fs.mkdtemp(path.join(os.tmpdir(),'gps-upstream-'));let recorder,plugin,socket;
+ try{
+  const describe=spawnSync(host,['plugin','describe',pluginPath],{encoding:'utf8'});assert.equal(describe.status,0,describe.stderr);assert.equal(JSON.parse(describe.stdout).id,'gps-history');
+  const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));
+  const token='trp_'+randomBytes(32).toString('hex'),admin='trp_'+randomBytes(32).toString('hex');
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  const config=path.join(data,'config.json');await fs.mkdir(path.join(data,'calls'));
+  await fs.writeFile(config,JSON.stringify({sources:[],systems:[],conventional:[],recording:{captureDir:path.join(data,'calls')},server:{bind:'127.0.0.1',port,auth:{enabled:true,users:{admin:{access:'control',token:{hash:hash(admin)}},gps:{access:'listen',token:{hash:hash(token)}}}}}}));
+  const log=await fs.open(path.join(data,'recorder.log'),'w');
+  recorder=spawn(host,['serve','--config',config,'--no-open'],{stdio:['ignore',log.fd,log.fd]});
+  const origin=`http://127.0.0.1:${port}`;
+  await wait(async()=>{const r=await fetch(origin+'/api/version');return r.ok},'released recorder API');
+  assert.equal((await fetch(origin+'/api/session').then(r=>r.json())).auth,true);
+  assert.equal((await fetch(origin+'/api/session',{headers:{Authorization:'Bearer '+token}}).then(r=>r.json())).access,'listen');
+  const settings={recorder_url:origin,recorder_token:token,listen:'127.0.0.1:0'};
+  const frames=[];plugin=spawn(pluginPath,[],{stdio:['pipe','pipe','pipe']});let stderr='';plugin.stderr.on('data',b=>stderr+=b);
+  createInterface({input:plugin.stdout}).on('line',line=>frames.push(JSON.parse(line)));
+  plugin.stdin.write(JSON.stringify({type:'hello',api:1,host:{name:'trunk-pro',version:meta.tag.slice(1)},data_dir:path.join(data,'plugin'),config:settings})+'\n');
+  await wait(()=>frames.find(m=>m.type==='settings.save'),'plugin private link');
+  const url=new URL(frames.find(m=>m.type==='settings.save').settings.dashboard_url);
+  const dashboardToken=new URLSearchParams(url.hash.slice(1)).get('token');
+  socket=new WebSocket(url.origin.replace('http:','ws:')+'/api/ws',['trp-gps','token.'+dashboardToken]);
+  const messages=[];socket.onmessage=e=>messages.push(JSON.parse(e.data));
+  await wait(()=>messages.find(m=>m.type==='pluginStatus'&&m.collector.connected),'authenticated collector');
+  const source=messages.find(m=>m.type==='pluginStatus'&&m.collector.connected).collector;
+  assert.ok(source.recorderVersion.includes(meta.tag.slice(1)),source.recorderVersion);
+  assert.equal(source.phase,'idle');
+  assert.equal(source.lastLiveMs,0,'an idle real recorder must not invent GPS');
+  assert.ok(!JSON.stringify(messages).includes(token),'recorder token leaked to viewer');
+  assert.ok(!JSON.stringify(frames).includes(token),'recorder token leaked to host messages');assert.ok(!stderr.includes(token));
+  const headers={Authorization:'Bearer '+dashboardToken};const info=await fetch(url.origin+'/api/gps/connection',{headers}).then(r=>r.json());
+  assert.equal(info.recorderOrigin,origin);assert.ok(!JSON.stringify(info).includes(token));
+  socket.close();socket=null;
+  const exited=new Promise(r=>plugin.once('exit',r));plugin.stdin.end(JSON.stringify({type:'shutdown',grace_s:10})+'\n');assert.equal(await exited,0);plugin=null;
+  const sample=path.join(data,'sample.json');await fs.writeFile(sample,JSON.stringify({short_name:'compat',talkgroup:20,start_time:Date.now()/1000,stop_time:Date.now()/1000,srcList:[]}));
+  const settingsFile=path.join(data,'settings.json');await fs.writeFile(settingsFile,JSON.stringify({config:{recorder_url:origin,recorder_token:token,listen:'127.0.0.1:0'}}));
+  const run=spawnSync(host,['plugin','run',pluginPath,sample,'--settings',settingsFile,'--data-dir',path.join(data,'host-plugin'),'--capture-dir',path.join(data,'calls'),'--grace','2'],{encoding:'utf8',timeout:20000});
+  assert.equal(run.status,0,(run.stderr||'').replaceAll(token,'[redacted]'));assert.ok(!((run.stdout||'')+(run.stderr||'')).includes(token));
+  console.log(`PASS: ${meta.repository} ${meta.tag} released host accepts manifest/lifecycle; authenticated View-only API source connects; viewer receives no recorder token; idle source invents no GPS`);
+  await log.close();
+ }finally{socket?.close();plugin?.kill();if(recorder){const done=new Promise(r=>recorder.once('exit',r));recorder.kill();await done}await fs.rm(data,{recursive:true,force:true})}
+})().catch(e=>{console.error(e);process.exitCode=1});

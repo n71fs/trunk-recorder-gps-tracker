@@ -8,6 +8,7 @@ import (
 	"github.com/coder/websocket"
 	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -25,6 +26,7 @@ type connectionGap struct {
 	To   int64 `json:"toMs"`
 }
 type runtimeState struct {
+	connectionIssue string
 	nameRows        map[string][]unitNameRow
 	completeAliases map[string]bool
 	nameModes       map[string]string
@@ -59,7 +61,7 @@ func unitNameKey(system string, unit uint32) string {
 func (s *runtimeState) snapshot() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return map[string]any{"connected": s.connected, "recorderVersion": s.recorderVersion, "phase": s.phase, "nowS": s.nowS, "config": s.config, "startedMs": s.startedMs, "connectedMs": s.connectedMs, "disconnectedMs": s.disconnectedMs, "lastMessageMs": s.lastMessageMs, "lastLiveMs": s.lastLiveMs, "lastSavedMs": s.lastSavedMs, "reconnects": s.reconnects, "gaps": append([]connectionGap{}, s.gaps...)}
+	return map[string]any{"connectionIssue": s.connectionIssue, "connected": s.connected, "recorderVersion": s.recorderVersion, "phase": s.phase, "nowS": s.nowS, "config": s.config, "startedMs": s.startedMs, "connectedMs": s.connectedMs, "disconnectedMs": s.disconnectedMs, "lastMessageMs": s.lastMessageMs, "lastLiveMs": s.lastLiveMs, "lastSavedMs": s.lastSavedMs, "reconnects": s.reconnects, "gaps": append([]connectionGap{}, s.gaps...)}
 }
 func (s *runtimeState) setConnected(connected bool) {
 	s.mu.Lock()
@@ -74,7 +76,7 @@ func (s *runtimeState) setConnected(connected bool) {
 	s.mu.Unlock()
 }
 
-var positionLine = regexp.MustCompile(`^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?) \(TG (\d+)\)$`)
+var positionLine = regexp.MustCompile(`^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)(?: \(TG (\d+)\))?$`)
 
 func (s *runtimeState) decode(data []byte, now time.Time) ([]Fix, error) {
 	var m struct {
@@ -131,6 +133,7 @@ func (s *runtimeState) decode(data []byte, now time.Time) ([]Fix, error) {
 	switch m.Type {
 	case "hello":
 		s.recorderVersion = m.Version
+		s.connectionIssue = ""
 		if !s.connected {
 			s.connectedMs = now.UnixMilli()
 			if s.disconnectedMs > 0 {
@@ -313,7 +316,15 @@ func (a *application) collect(ctx context.Context) {
 		}
 		u.Path = "/api/ws"
 		dialCtx, stopDial := context.WithTimeout(ctx, 15*time.Second)
-		conn, _, err := websocket.Dial(dialCtx, u.String(), nil)
+		headers := http.Header{}
+		if a.config.RecorderToken != "" {
+			headers.Set("Authorization", "Bearer "+a.config.RecorderToken)
+		}
+		conn, response, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: headers})
+		issue := "network"
+		if response != nil && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			issue = "authentication"
+		}
 		stopDial()
 		if err == nil {
 			backfillFrom := time.Now().Add(-time.Duration(a.config.BackfillHours) * time.Hour).UnixMilli()
@@ -393,11 +404,18 @@ func (a *application) collect(ctx context.Context) {
 			conn.CloseNow()
 		}
 		a.state.setConnected(false)
+		a.state.mu.Lock()
+		a.state.connectionIssue = issue
+		a.state.mu.Unlock()
 		a.publishState()
 		if ctx.Err() != nil {
 			return
 		}
-		a.output.status("warning", fmt.Sprintf("Recorder connection unavailable; retrying %s. Check Recorder URL if the recorder uses a custom port.", a.config.RecorderURL))
+		if issue == "authentication" {
+			a.output.status("warning", "Recorder access denied. Set a valid View/listen Recorder access token in GPS history settings; retrying automatically.")
+		} else {
+			a.output.status("warning", fmt.Sprintf("Recorder connection unavailable; retrying %s. Check Recorder URL if the recorder uses a custom port.", a.config.RecorderURL))
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

@@ -3,7 +3,9 @@
 This is the plugin's own read-only API, not an addition to TR Pro's native API.
 It is available only while the plugin process runs. Its only external recorder
 connection is the configured recorder origin, using `/api/ws` with `subscribe`
-and `callsQuery` commands. No browser command is forwarded to that connection.
+and `callsQuery` commands. An optional Recorder access token authenticates this connection with an
+Authorization header; the token is never sent to dashboard viewers or included
+in API URLs. No browser command is forwarded to that connection.
 
 ## Authentication
 
@@ -57,7 +59,9 @@ Outgoing updates:
   removals authoritative. Naming updates are broadcast independently of GPS.
 - `pluginStatus {collector: {connected, recorderVersion, phase, nowS, config,
   startedMs, connectedMs, disconnectedMs, lastMessageMs, lastLiveMs, lastSavedMs,
-  reconnects, gaps}}`: timestamps are Unix milliseconds (0 means none this session).
+  reconnects, gaps, connectionIssue}}`: timestamps are Unix milliseconds (0 means none this session).
+  `connectionIssue` is `authentication` for rejected credentials, `network` for
+  other source interruptions, or empty after a successful greeting.
   `lastLiveMs` is receipt of valid live GPS, `lastSavedMs` is a committed database
   write. Gaps are the latest 20 source disconnections, `{fromMs,toMs}`; `toMs:0`
   means ongoing. This bounded status is collector-local and resets on restart or settings reconfiguration.
@@ -73,3 +77,9 @@ Slow viewers are disconnected rather than allowed to consume unlimited memory;
 reconnecting reloads committed server history. SQLite queues and browser queries
 are bounded. The dashboard still provides browser-local caching for temporary
 source interruptions, but the browser does not own ongoing collection.
+
+The upstream v0.5.3 live-log format also permits `Unit N at LAT, LON` without
+a talkgroup (standalone packet GPS), as well as the older `... (TG N)` form.
+Unknown talkgroups are omitted from plugin Fix JSON; this does not require a
+SQLite migration. The plugin ingests these events independently of dashboard
+connections and without requesting audio files.

@@ -19,6 +19,7 @@ test('current recorder names honor patterns, modes, edits, removals and system b
 test('collection status distinguishes viewer disconnect, source disconnect, idle and waiting for GPS', () => {
   assert.match(collectionSummary(false,{}),/Dashboard disconnected/);
   assert.match(collectionSummary(true,{connected:false}),/collection interrupted/);
+  assert.match(collectionSummary(true,{connected:false,connectionIssue:'authentication'}),/Recorder access token/);
   assert.match(collectionSummary(true,{connected:true,phase:'idle'}),/idle/);
   assert.match(collectionSummary(true,{connected:true,phase:'running'}),/first live GPS fix/);
   assert.match(collectionSummary(true,{connected:true,phase:'running',lastLiveMs:1}),/listening for decoded GPS/);

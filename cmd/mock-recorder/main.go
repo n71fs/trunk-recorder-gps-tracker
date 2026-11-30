@@ -36,7 +36,7 @@ func main() {
 			return
 		}
 		defer c.CloseNow()
-		for _, m := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"dmr"}],"server":{"bind":"127.0.0.1"},"plugins":{"secret":"do-not-leak"}}}`, `{"type":"state","phase":"running"}`, `{"type":"unitAlias","system":"city","unit":42,"alias":"Rescue 42"}`, `{"type":"hello","version":"v0.3.9-gps.1"}`} {
+		for _, m := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"dmr"}],"server":{"bind":"127.0.0.1"},"plugins":{"secret":"do-not-leak"}}}`, `{"type":"state","phase":"running"}`, `{"type":"unitAlias","system":"city","unit":42,"alias":"Rescue 42"}`, `{"type":"hello","version":"v0.5.3"}`} {
 			if c.Write(ctx, websocket.MessageText, []byte(m)) != nil {
 				return
 			}
@@ -62,9 +62,10 @@ func main() {
 	})
 	mux.HandleFunc("/test/position", func(w http.ResponseWriter, r *http.Request) {
 		var p struct {
-			Lat  float64 `json:"lat"`
-			Lon  float64 `json:"lon"`
-			Unit uint32  `json:"unit"`
+			Lat       float64 `json:"lat"`
+			Lon       float64 `json:"lon"`
+			Unit      uint32  `json:"unit"`
+			Talkgroup *uint32 `json:"talkgroup"`
 		}
 		if json.NewDecoder(r.Body).Decode(&p) != nil {
 			http.Error(w, "bad fixture", 400)
@@ -73,7 +74,15 @@ func main() {
 		if p.Unit == 0 {
 			p.Unit = 42
 		}
-		m, _ := json.Marshal(map[string]any{"type": "log", "lines": []any{map[string]any{"kind": "position", "system": "city", "time": float64(time.Now().UnixMilli()) / 1000, "text": fmt.Sprintf("Unit %d at %.5f, %.5f (TG 20)", p.Unit, p.Lat, p.Lon)}}})
+		text := fmt.Sprintf("Unit %d at %.5f, %.5f", p.Unit, p.Lat, p.Lon)
+		tg := uint32(20)
+		if p.Talkgroup != nil {
+			tg = *p.Talkgroup
+		}
+		if tg > 0 {
+			text += fmt.Sprintf(" (TG %d)", tg)
+		}
+		m, _ := json.Marshal(map[string]any{"type": "log", "lines": []any{map[string]any{"kind": "position", "system": "city", "time": float64(time.Now().UnixMilli()) / 1000, "text": text}}})
 		mu.Lock()
 		defer mu.Unlock()
 		for c := range clients {

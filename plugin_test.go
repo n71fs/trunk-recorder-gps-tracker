@@ -383,3 +383,77 @@ func TestCurrentNamesAndCollectionState(t *testing.T) {
 		t.Fatal("gap snapshot mutated")
 	}
 }
+
+func TestUpstreamStandalonePositions(t *testing.T) {
+	s := newState()
+	now := time.Now()
+	fixes, err := s.decode([]byte(`{"type":"log","lines":[{"kind":"position","system":"city","timeS":11,"text":"Unit 42 at 38.90000, -77.10000"},{"kind":"position","system":"city","timeS":11,"text":"Unit 43 at 38.90000, -77.10000 (TG 20)"},{"kind":"position","system":"city","timeS":11,"text":"Unit 44 at 38.90000, -77.10000 (TG bad)"}]}`), now)
+	if err != nil || len(fixes) != 2 || fixes[0].Talkgroup != 0 || fixes[1].Talkgroup != 20 {
+		t.Fatal(fixes, err)
+	}
+	b, _ := json.Marshal(fixes[0])
+	if strings.Contains(string(b), `"talkgroup"`) {
+		t.Fatal("standalone GPS must not invent a talkgroup")
+	}
+}
+
+func TestRecorderAuthentication(t *testing.T) {
+	token := "trp_" + strings.Repeat("a", 64)
+	for _, raw := range []string{`{"recorder_token":"wrong"}`, `{"recorder_token":"trp_` + strings.Repeat("z", 64) + `"}`} {
+		if _, err := readConfig([]byte(raw)); err == nil {
+			t.Fatal("accepted invalid token")
+		}
+	}
+	recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			t.Error("credentials must never be put in the URL")
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "sign in", 401)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		for _, message := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"dmr"}],"server":{"bind":"127.0.0.1","auth":{"secret":"redact-me"}}}}`, `{"type":"hello","version":"0.5.3","access":"listen"}`, `{"type":"log","lines":[{"kind":"position","system":"city","text":"Unit 42 at 38.90000, -77.10000"}]}`} {
+			if conn.Write(ctx, websocket.MessageText, []byte(message)) != nil {
+				return
+			}
+		}
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}))
+	defer recorder.Close()
+	settings := map[string]any{"recorder_url": recorder.URL, "listen": "127.0.0.1:0", "backfill_hours": 0}
+	raw, _ := json.Marshal(settings)
+	out := &protocolOutput{encoder: json.NewEncoder(io.Discard)}
+	denied, err := startApplication(context.Background(), configFor(t, string(raw)), t.TempDir(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return denied.state.snapshot()["connectionIssue"] == "authentication" })
+	denied.close()
+	settings["recorder_token"] = token
+	raw, _ = json.Marshal(settings)
+	accepted, err := startApplication(context.Background(), configFor(t, string(raw)), t.TempDir(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer accepted.close()
+	eventually(t, func() bool { stats, _ := accepted.store.stats(); return stats["count"] == int64(1) })
+	if accepted.state.snapshot()["connectionIssue"] != "" || accepted.state.snapshot()["connected"] != true {
+		t.Fatal("authenticated source not connected")
+	}
+	for _, v := range []any{accepted.state.snapshot(), accepted.connectionInfo(), accepted.state.nameSnapshot()} {
+		b, _ := json.Marshal(v)
+		if strings.Contains(string(b), token) || strings.Contains(string(b), "redact-me") {
+			t.Fatal("source credential exposed to viewers")
+		}
+	}
+}

@@ -21,7 +21,7 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){co
   };
   let dashboardURL=await start();let url=new URL(dashboardURL);const token=new URLSearchParams(url.hash.slice(1)).get('token');
   const stats=async()=>{const r=await fetch(url.origin+'/api/gps/stats',{headers:{Authorization:'Bearer '+token}});return r.json()};
-  const position=async(lat)=>{const r=await fetch(recorderURL+'/test/position',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lon:-77.1,unit:42})});assert.equal(r.status,200)};
+  const position=async(lat,talkgroup=20)=>{const r=await fetch(recorderURL+'/test/position',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lon:-77.1,unit:42,talkgroup})});assert.equal(r.status,200)};
   const event=async(message)=>{const r=await fetch(recorderURL+'/test/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message)});assert.equal(r.status,200)};
   const availability=async(available)=>{const r=await fetch(recorderURL+'/test/availability',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({available})});assert.equal(r.status,200)};
   await position(38.9);await wait(async()=> (await stats()).count===1,'collection with no browser');
@@ -59,7 +59,7 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){co
   assert.equal(await page.locator('#plugin-history-panel').isVisible(),true);assert.match(await page.locator('#plugin-history-status').textContent(),/1 positions saved/);
   await position(38.91);await page.waitForFunction(()=>document.querySelector('#details').textContent.includes('38.91000'));
   await page.waitForFunction(()=>document.querySelector('#plugin-history-status').textContent.includes('2 positions saved'));
-  await context.close();await position(38.92);await wait(async()=> (await stats()).count===3,'browser-closed collection');
+  await context.close();await position(38.92,0);await wait(async()=> (await stats()).count===3,'browser-closed collection');
   const fresh=await browser.newContext({viewport:{width:390,height:844}});const p=await fresh.newPage();p.on('pageerror',e=>errors.push(e.message));
   await fresh.route('https://tile.openstreetmap.org/**',r=>r.abort());await p.goto(dashboardURL);
   await p.waitForFunction(()=>document.querySelector('#count').textContent==='1');

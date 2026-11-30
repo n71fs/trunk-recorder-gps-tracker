@@ -81,3 +81,16 @@ test("plugin server history preserves original provenance and marks restored fix
   assert.equal(s.latest()[0].cached, false);
   assert.equal(s.latest()[0].estimatedTime, false);
 });
+
+test('upstream standalone packet GPS without a talkgroup is ingested alongside voice GPS', () => {
+  const store = new PositionStore();
+  const receivedAt = Date.now();
+  store.ingest({type:'log',lines:[
+    {kind:'position',system:'city',timeS:10,text:'Unit 42 at 38.90000, -77.10000 (TG 20)'},
+    {kind:'position',system:'city',timeS:11,text:'Unit 42 at 38.91000, -77.11000'},
+    {kind:'position',system:'city',timeS:12,text:'Unit 42 at 38.92000, -77.12000 (TG bad)'},
+  ]},{rec:{config:{systems:[{shortName:'city',type:'dmr'}]},status:{nowS:11}},receivedAt});
+  const fixes=store.trail(unitKey({system:'city',unit:42}));
+  assert.equal(fixes.length,2);assert.equal(fixes[0].talkgroup,20);assert.equal(fixes[1].talkgroup,null);
+  assert.equal(fixes[1].time,receivedAt);assert.equal(fixes[1].protocol,'dmr');
+});

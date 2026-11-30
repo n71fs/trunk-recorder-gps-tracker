@@ -42,13 +42,13 @@ export const livePositions = {
     if (message.type !== "log") return [];
     return (message.lines ?? []).flatMap((line) => {
       if (line.kind !== "position" || !line.system) return [];
-      const match = /^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?) \(TG (\d+)\)$/.exec(line.text);
+      const match = /^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)(?: \(TG (\d+)\))?$/.exec(line.text);
       if (!match) return [];
       // Decoder logs use engine seconds. Estimate wall time against current status.
       const age = Number.isFinite(rec.status?.nowS) && Number.isFinite(line.timeS)
         ? Math.max(0, rec.status.nowS - line.timeS) * 1000 : 0;
       return [{ system: line.system, unit: Number(match[1]), lat: Number(match[2]),
-        lon: Number(match[3]), talkgroup: Number(match[4]),
+        lon: Number(match[3]), talkgroup: match[4] ? Number(match[4]) : null,
         time: Number.isFinite(line.time) ? line.time * 1000 : receivedAt - age,
         protocol: protocolFor(line.system, rec), origin: "live", estimatedTime: !Number.isFinite(line.time) }];
     });

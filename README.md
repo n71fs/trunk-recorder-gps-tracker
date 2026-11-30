@@ -1,6 +1,6 @@
 # GPS history plugin for Trunk Recorder Pro
 
-**v0.5.0 is a plugin release. Install it from the Plugins page, not Interfaces.**
+**v0.6.0 is a plugin release. Install it from the Plugins page, not Interfaces.**
 The previous browser-only interface remains available at
 [v0.3.0](https://github.com/n71fs/trunk-recorder-gps-tracker/releases/tag/v0.3.0).
 
@@ -40,6 +40,7 @@ Most installations work with the defaults:
 | Setting | Default | Purpose |
 |---|---|---|
 | Recorder URL | `http://127.0.0.1:8080` | Change this if TR Pro's own web/API port differs |
+| Recorder access token | Blank | For recorders with sign-in enabled, use a View/listen access token; sent only to the recorder via an Authorization header |
 | Dashboard bind address | `auto` | Listens on an explicit Dashboard address when set; otherwise follows recorder bind; uses port 8095 or a free port |
 | Dashboard address | `auto` | Uses loopback for a local recorder; for a network-facing recorder, prefers a Tailscale address, then a LAN address |
 | Keep GPS history | 30 days | Old positions are removed automatically; configurable 1–365 days |
@@ -81,6 +82,18 @@ port must be published; use an explicit bind such as `0.0.0.0:8095` with the hos
 reachable IP as Dashboard address. Keep the complete generated link, including its
 `#token=…` fragment, when opening it in Safari.
 
+## Recorders with sign-in enabled
+
+When TR Pro requires sign-in, create a **View** (`listen`) access token for the
+GPS collector in TR Pro's access settings and paste its `trp_…` secret into
+**Recorder access token**. The plugin uses an Authorization header, never a URL
+query string. It does not forward this credential to GPS dashboard viewers.
+The dashboard's existing private token is separate and continues to work.
+Leave this setting blank if recorder sign-in is off or anonymous View is allowed.
+A rejected token is reported explicitly in collection status and the plugin card;
+ordinary network failures still show as connection problems. Use the HTTPS origin
+for a recorder configured with TLS; certificate verification remains enabled.
+
 ## What is collected
 
 The plugin opens TR Pro's existing WebSocket API and subscribes to decoded
@@ -90,9 +103,23 @@ it requests no audio and cannot Start, Stop, or change recorder configuration.
 Its regular host-protocol topic list is empty, so it never holds up call file
 cleanup and does not require `call.result` acknowledgements.
 
-It works with the GPS output of your `n71fs/trunk-recorder-pro`
-`v0.3.9-gps.1` build: Motorola/L3Harris P25 and supported standard DMR/Hytera
-embedded GPS including XPT. It does not add HDAP/LP, LRRP or UDT/NMEA decoding.
+Compatibility is checked against the latest stable upstream release as of
+2026-11-30: **TrunkRecorder/trunk-recorder-pro v0.5.3**, commit
+`993e162b81e72ea5e0db792d6491f0192dcdc214`. Older `v0.3.9-gps.1` voice-GPS
+output remains accepted.
+
+Both GPS embedded in voice calls and decoded standalone/data-channel location
+reports are collected with all browser pages closed. Standalone reports do not
+need a talkgroup; the dashboard shows no talkgroup instead of inventing one.
+Saving call audio is not required. TR Pro must be Started with the plugin enabled
+and receiving the channel that carries the data. **Data only** in TR Pro's archive
+settings controls call retention; it does not enable a new GPS decoder.
+
+Upstream v0.5.3 decodes Motorola/L3Harris P25, standard DMR/Hytera embedded GPS
+including XPT, and supported Hytera short-data LP reports. Its compressed LP
+profile is experimental; Motorola LRRP, UDT/NMEA and other unsupported packet
+formats are not added by this plugin. See upstream's
+[DMR GPS decoder notes](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/v0.5.3/docs/developer/protocols/dmr-gps.md).
 A plugin cannot save positions the recorder has not decoded. Disconnects,
 shutdowns and unsupported formats can leave gaps. Backfill recovers only
 coordinates available in retained call metadata, not missing live-only fixes.
@@ -171,6 +198,15 @@ browser suites also remain. Set `PLAYWRIGHT_MODULE`/`CHROMIUM_EXECUTABLE` as
 explained in the interface guide below. Automated map requests are mocked.
 Live radio hardware reception has not been tested in this environment.
 
+`tests/fixtures/upstream.json` pins the tested upstream tag, commit and Linux
+release digest. CI downloads and verifies that executable before running
+`tests/upstream-compat.cjs`: real native manifest/lifecycle handling and a real
+View-only authenticated API connection. Run it locally with
+`TR_PRO_BINARY=/path/to/trunk-pro node tests/upstream-compat.cjs` after building
+the plugin. Synthetic position tests additionally verify voice GPS and standalone
+GPS (without a talkgroup) arriving with no browser open. Live RF reception is not
+claimed by those software checks.
+
 Third-party runtime/dependency licenses are included in `THIRD_PARTY_NOTICES.txt`.
 The plugin's read-only API is documented in [PLUGIN-API.md](PLUGIN-API.md).
 
@@ -235,10 +271,9 @@ with `python3 -m http.server 8765` from this folder, then open
 - Each radio is keyed by **system short name and unit ID**. Repeated unit IDs
   in different systems stay separate. Late history cannot replace a newer fix.
 
-The original recorder decodes Motorola P25 Phase 1 and L3Harris P25 Phase 1/2
-positions (`crates/trunk-core/src/p25/gps.rs`). The `n71fs/trunk-recorder-pro`
-`v0.3.9-gps.1` fork adds standard DMR/Hytera embedded GPS including XPT, using
-the same output fields. This interface does not decode
+Upstream v0.5.3 decodes P25 and supported DMR/Hytera voice GPS and standalone
+Hytera LP location reports. Earlier `v0.3.9-gps.1` voice GPS output uses the
+same position fields. This interface does not decode
 radio packets or add support for protocols the recorder cannot decode yet.
 Live logs do not expose the manufacturer decoder's `Position.source`, so the
 interface labels those fixes with the configured system type. Recorded fixes
@@ -385,21 +420,21 @@ topic to `rec.subscribe` in `app.js` once the recorder supports it.
 ## Upstream reference
 
 Built against [TrunkRecorder/trunk-recorder-pro](https://github.com/TrunkRecorder/trunk-recorder-pro)
-at commit `005c75b69c2f566500642d26d2ba2426770d2118`. The browser test fixture in
+v0.5.3 at commit `993e162b81e72ea5e0db792d6491f0192dcdc214`. The browser test fixture in
 `tests/fixtures/trunk-client.js` is copied unmodified from that revision’s
 `docs/api/client.js`, under the included GPL-3.0-or-later license. Production
 imports the client served by your recorder instead.
 
 ## Documentation used
 
-- [`docs/api/llms.txt`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/api/llms.txt): LLM-specific interface guide.
-- [`web/src/protocol.ts`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/web/src/protocol.ts): authoritative wire shapes.
-- [`docs/api/README.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/api/README.md) and
-  [`docs/api/client.js`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/api/client.js): API and client library.
-- [`docs/interfaces/README.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/interfaces/README.md) and
-  [`publishing.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/interfaces/publishing.md): serving and packaging.
-- [`docs/developer/ui-style.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/developer/ui-style.md): interface style.
-- [`docs/development.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/005c75b69c2f566500642d26d2ba2426770d2118/docs/development.md): project development guide.
+- [`docs/api/llms.txt`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/api/llms.txt): LLM-specific interface guide.
+- [`web/src/protocol.ts`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/web/src/protocol.ts): authoritative wire shapes.
+- [`docs/api/README.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/api/README.md) and
+  [`docs/api/client.js`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/api/client.js): API and client library.
+- [`docs/interfaces/README.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/interfaces/README.md) and
+  [`publishing.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/interfaces/publishing.md): serving and packaging.
+- [`docs/developer/ui-style.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/developer/ui-style.md): interface style.
+- [`docs/development.md`](https://github.com/TrunkRecorder/trunk-recorder-pro/blob/993e162b81e72ea5e0db792d6491f0192dcdc214/docs/development.md): project development guide.
 
 ## Validate
 

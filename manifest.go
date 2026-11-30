@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 )
 
 const pluginID = "gps-history"
-const version = "0.5.0"
+const version = "0.6.0"
 
 type Config struct {
 	BackfillHours   int    `json:"backfill_hours"`
 	RecorderURL     string `json:"recorder_url"`
+	RecorderToken   string `json:"recorder_token"`
 	Listen          string `json:"listen"`
 	AdvertiseHost   string `json:"advertise_host"`
 	RetentionDays   int    `json:"retention_days"`
@@ -34,6 +36,18 @@ func readConfig(raw json.RawMessage) (Config, error) {
 		return c, errors.New("recorder_url must be an http(s) recorder origin, without credentials, a path, or a query")
 	}
 	c.RecorderURL = u.Scheme + "://" + u.Host
+	c.RecorderToken = strings.TrimSpace(c.RecorderToken)
+	if c.RecorderToken != "" && (len(c.RecorderToken) != 68 || !strings.HasPrefix(c.RecorderToken, "trp_") || strings.ContainsAny(c.RecorderToken, "\r\n")) {
+		return c, errors.New("Recorder access token must be trp_ followed by 64 hex digits, or blank when sign-in is off")
+	}
+	if c.RecorderToken != "" {
+		for _, ch := range c.RecorderToken[4:] {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", ch) {
+				return c, errors.New("Recorder access token contains non-hex characters")
+			}
+		}
+	}
+
 	if c.Listen != "auto" {
 		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 			return c, fmt.Errorf("listen: %w", err)
@@ -62,6 +76,7 @@ func manifest() map[string]any {
 		"subscribe": []string{}, "audio_formats": []string{}, "license": "GPL-3.0-or-later", "repository": "https://github.com/n71fs/trunk-recorder-gps-tracker",
 		"page": map[string]string{"title": "GPS history"}, "live_settings": true,
 		"config": map[string]any{"type": "object", "properties": map[string]any{
+			"recorder_token":   map[string]any{"type": "string", "title": "Recorder access token", "default": "", "x-secret": true, "description": "Only needed when recorder sign-in is enabled. Use a View/listen token. Sent to the recorder in an Authorization header; never shared with dashboard viewers."},
 			"recorder_url":     prop("string", "Recorder URL", "http://127.0.0.1:8080"),
 			"listen":           map[string]any{"type": "string", "title": "Dashboard bind address", "default": "auto", "description": "auto listens on Dashboard address when set; otherwise follows recorder bind; port 8095 or a free port"},
 			"advertise_host":   map[string]any{"type": "string", "title": "Dashboard address", "default": "auto", "description": "IP for dashboard links; with auto bind, also selects the listening IP. auto prefers Tailscale for a network-facing recorder"},
