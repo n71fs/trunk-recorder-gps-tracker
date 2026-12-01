@@ -20,12 +20,20 @@ import (
 )
 
 type protocolOutput struct {
-	mu      sync.Mutex
-	encoder *json.Encoder
-	request uint64
+	mu                sync.Mutex
+	encoder           *json.Encoder
+	request           uint64
+	canonicalWarnings bool
 }
 
 func (o *protocolOutput) send(m any) { o.mu.Lock(); defer o.mu.Unlock(); o.encoder.Encode(m) }
+func (o *protocolOutput) warning(message string) {
+	level := "warn"
+	if o.canonicalWarnings {
+		level = "warning"
+	}
+	o.send(map[string]any{"type": "log", "level": level, "message": message})
+}
 func (o *protocolOutput) status(state, message string) {
 	o.send(map[string]any{"type": "status", "state": state, "message": message})
 }
@@ -261,6 +269,9 @@ type hostMessage struct {
 	API     int             `json:"api"`
 	Config  json.RawMessage `json:"config"`
 	DataDir string          `json:"data_dir"`
+	Host    struct {
+		Version string `json:"version"`
+	} `json:"host"`
 }
 
 func run(ctx context.Context, in <-chan hostMessage, out *protocolOutput) error {
@@ -277,6 +288,7 @@ func run(ctx context.Context, in <-chan hostMessage, out *protocolOutput) error 
 	if hello.Type != "hello" || hello.API != 1 {
 		return errors.New("Expected TR Pro plugin API 1 hello")
 	}
+	out.canonicalWarnings = structuredGPSVersion(hello.Host.Version)
 	c, e := readConfig(hello.Config)
 	if e != nil {
 		return e

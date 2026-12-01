@@ -1,7 +1,7 @@
 {
   "repository": "TrunkRecorder/trunk-recorder-pro",
-  "tag": "v0.5.3",
-  "commit": "993e162b81e72ea5e0db792d6491f0192dcdc214",
-  "asset": "trunk-pro-0.5.3-linux-x86_64.tar.gz",
-  "sha256": "e90116e76d894a4c49ce00b6427dbeb5549edcb73a2f8223036549d8db9ccf22"
+  "tag": "v0.6.0",
+  "commit": "ecd12aebd2cdc6042576ba95370796dc977ac949",
+  "asset": "trunk-pro-0.6.0-linux-x86_64.tar.gz",
+  "sha256": "c751339f6e028d7578c3458923e7ce46f315e39505914226e15998305adee2ed"
 }

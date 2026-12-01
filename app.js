@@ -1,5 +1,5 @@
 import { collectionSummary } from './connection-view.js';
-import { PositionStore, unitKey, recordedPositions, livePositions } from './positions.js';
+import { PositionStore, unitKey, recordedPositions, livePositions, positionTopics } from './positions.js';
 import { additionalAdapters } from './adapters.js';
 import { PositionMap } from './map.js';
 import { BASEMAPS, readBasemapPreference, saveBasemapPreference } from './basemaps.js';
@@ -22,7 +22,7 @@ let backfillGenerationStarted = false, flushTimer, maintenanceRunning = false;
 const writeBuffer = new Map();
 const metrics = { restored: 0, live: 0, recorded: 0, lastLiveAt: null, lastMessageAt: null, positionLogs: 0, unreadableLogs: 0 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const label = (p) => ({ p25: 'P25', p25_phase2: 'P25 Phase 2', dmr: 'DMR', ltr: 'LTR / LTR-Net / Passport', nxdn: 'NXDN', nxdn48: 'NXDN48', nxdn96: 'NXDN96', unknown: 'Unknown', conventional: 'Conventional' }[p] || p);
+const label = (p) => ({ p25: 'P25', p25_phase2: 'P25 Phase 2', dmr: 'DMR', ltr: 'LTR / LTR-Net / Passport', tetra: 'TETRA', nxdn: 'NXDN', nxdn48: 'NXDN48', nxdn96: 'NXDN96', unknown: 'Unknown', conventional: 'Conventional' }[p] || p);
 const alias = (p) => [radioPrefs[unitKey(p)]?.name, rec?.unitName(p.system, p.unit), rec?.hasUnitNames?.(p.system, p.unit) ? '' : p.name]
   .find((value) => typeof value === 'string' && value.trim())?.trim() || '';
 const name = (p) => alias(p) || `Unit ${p.unit}`;
@@ -50,7 +50,8 @@ function drawConnection() {
     ['Dashboard access', rec.connected ? 'Connected from this browser' : 'Disconnected; retrying'],
     ['Listening address', info?.listen || 'Checking…'],
     ['Recorder API', info?.recorderOrigin || 'Checking…'],
-    ['Recorder connection', source?.connected ? `Connected · ${source.recorderVersion || 'version unknown'}` : source?.connectionIssue === 'authentication' ? 'Access denied · check Recorder access token' : 'Disconnected; retrying'],
+    ['Recorder connection', source?.connected ? `Connected · ${source.recorderVersion || 'version unknown'}` : source?.connectionIssue === 'authentication' ? 'Access denied · check Recorder access token' : source?.connectionIssue === 'refused' ? 'Connection refused · check recorder hostname/access rules' : 'Disconnected; retrying'],
+    ['Live GPS source', !source?.recorderVersion ? 'Waiting for recorder connection' : source?.gpsSource === 'unit' ? 'Structured position events' : 'Position logs (older recorder)'],
     ['Collection started', when(source?.startedMs)],
     ['Last recorder message', when(source?.lastMessageMs)],
     ['Last live GPS received', when(source?.lastLiveMs)],
@@ -293,6 +294,6 @@ else {
       if (m.type === 'hello') { error = ''; if ($('auto-backfill').checked && rec.capabilities.includes('calls') && !backfillGenerationStarted) { backfillGenerationStarted = true; searchRange(); } }
       queueDraw();
     });
-    rec.on('connection', (connected) => { if (connected) rec.subscribe(['log']); else { search.cancel('Recorder disconnected; search stopped'); backfillGenerationStarted = false; } queueDraw(); });
+    rec.on('connection', (connected) => { if (connected) rec.subscribe(positionTopics(rec.version)); else { search.cancel('Recorder disconnected; search stopped'); backfillGenerationStarted = false; } queueDraw(); });
   } catch { error = 'Recorder API unavailable. Serve this folder using Interfaces → Add a folder… or trunk-pro --ui. Add ?demo for a fictional preview.'; draw(); }
 }

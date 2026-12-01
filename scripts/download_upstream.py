@@ -7,4 +7,6 @@ url=f"https://github.com/{meta['repository']}/releases/download/{meta['tag']}/{m
 archive=out/meta['asset'];archive.write_bytes(urllib.request.urlopen(url,timeout=120).read())
 if hashlib.sha256(archive.read_bytes()).hexdigest()!=meta['sha256']:raise RuntimeError('Upstream release checksum mismatch')
 with tarfile.open(archive) as z:z.extractall(out,filter='data')
-print(next(out.glob('*/trunk-pro')).resolve())
+binary=out/meta['asset'].removesuffix('.tar.gz')/'trunk-pro'
+if not binary.is_file():raise RuntimeError('Pinned release executable missing from archive')
+print(binary.resolve())

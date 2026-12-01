@@ -60,7 +60,7 @@ Outgoing updates:
 - `pluginStatus {collector: {connected, recorderVersion, phase, nowS, config,
   startedMs, connectedMs, disconnectedMs, lastMessageMs, lastLiveMs, lastSavedMs,
   reconnects, gaps, connectionIssue}}`: timestamps are Unix milliseconds (0 means none this session).
-  `connectionIssue` is `authentication` for rejected credentials, `network` for
+  `connectionIssue` is `authentication` for rejected credentials, `refused` for HTTP 403 hostname/origin/proxy refusals, `network` for
   other source interruptions, or empty after a successful greeting.
   `lastLiveMs` is receipt of valid live GPS, `lastSavedMs` is a committed database
   write. Gaps are the latest 20 source disconnections, `{fromMs,toMs}`; `toMs:0`
@@ -83,3 +83,15 @@ a talkgroup (standalone packet GPS), as well as the older `... (TG N)` form.
 Unknown talkgroups are omitted from plugin Fix JSON; this does not require a
 SQLite migration. The plugin ingests these events independently of dashboard
 connections and without requesting audio files.
+
+## TR Pro v0.6.0 source compatibility
+
+The recorder connection selects `unit` on v0.6.0 and newer, consuming
+`unitEvent {event:{kind:"position",short_name,unit,lat,lon,time,talkgroup?,tag?}}`.
+Only `position` creates a fix; unrelated and future kinds are ignored. Coordinates
+retain full precision, `time` is converted from event Unix seconds to milliseconds,
+and estimatedTime stays true because it is not a satellite GPS timestamp. Missing
+coordinates or invalid times are rejected. `pluginStatus.collector.gpsSource` is
+`unit` in this mode, `log` for the older fallback. Log copies are ignored in unit
+mode. Native plugin IPC stays API 1; no new stdin subscription or audio/file
+retention is introduced. Native warning messages use the host version's spelling.

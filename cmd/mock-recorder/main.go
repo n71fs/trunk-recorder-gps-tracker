@@ -36,7 +36,7 @@ func main() {
 			return
 		}
 		defer c.CloseNow()
-		for _, m := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"dmr"}],"server":{"bind":"127.0.0.1"},"plugins":{"secret":"do-not-leak"}}}`, `{"type":"state","phase":"running"}`, `{"type":"unitAlias","system":"city","unit":42,"alias":"Rescue 42"}`, `{"type":"hello","version":"v0.5.3"}`} {
+		for _, m := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"dmr"}],"server":{"bind":"127.0.0.1"},"plugins":{"secret":"do-not-leak"}}}`, `{"type":"state","phase":"running"}`, `{"type":"unitAlias","system":"city","unit":42,"alias":"Rescue 42"}`, `{"type":"hello","version":"v0.6.0"}`} {
 			if c.Write(ctx, websocket.MessageText, []byte(m)) != nil {
 				return
 			}
@@ -47,12 +47,13 @@ func main() {
 				break
 			}
 			var m struct {
-				Type string `json:"type"`
+				Type   string   `json:"type"`
+				Topics []string `json:"topics"`
 			}
 			json.Unmarshal(b, &m)
 			if m.Type == "subscribe" {
 				mu.Lock()
-				clients[c] = true
+				clients[c] = len(m.Topics) == 1 && m.Topics[0] == "unit"
 				mu.Unlock()
 			}
 		}
@@ -85,8 +86,16 @@ func main() {
 		m, _ := json.Marshal(map[string]any{"type": "log", "lines": []any{map[string]any{"kind": "position", "system": "city", "time": float64(time.Now().UnixMilli()) / 1000, "text": text}}})
 		mu.Lock()
 		defer mu.Unlock()
-		for c := range clients {
-			if c.Write(ctx, websocket.MessageText, m) != nil {
+		for c, structured := range clients {
+			payload := m
+			if structured {
+				var group any
+				if tg > 0 {
+					group = tg
+				}
+				payload, _ = json.Marshal(map[string]any{"type": "unitEvent", "event": map[string]any{"system": 0, "system_id": 1, "short_name": "city", "kind": "position", "lat": p.Lat, "lon": p.Lon, "unit": p.Unit, "talkgroup": group, "time": float64(time.Now().UnixMilli()) / 1000, "tag": ""}})
+			}
+			if c.Write(ctx, websocket.MessageText, payload) != nil {
 				delete(clients, c)
 			}
 		}
@@ -135,7 +144,13 @@ func main() {
 	mux.HandleFunc("/test/status", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]int{"subscribers": len(clients)})
+		ready := 0
+		for _, structured := range clients {
+			if structured {
+				ready++
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]int{"subscribers": ready})
 	})
 	fmt.Fprintln(os.Stdout, "http://"+listener.Addr().String())
 	http.Serve(listener, mux)

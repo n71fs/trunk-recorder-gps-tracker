@@ -10,7 +10,7 @@ import (
 )
 
 const pluginID = "gps-history"
-const version = "0.6.0"
+const version = "0.7.0"
 
 type Config struct {
 	BackfillHours   int    `json:"backfill_hours"`

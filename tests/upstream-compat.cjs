@@ -36,6 +36,7 @@ const wait=async(fn,label)=>{const end=Date.now()+20000;while(Date.now()<end){tr
   const source=messages.find(m=>m.type==='pluginStatus'&&m.collector.connected).collector;
   assert.ok(source.recorderVersion.includes(meta.tag.slice(1)),source.recorderVersion);
   assert.equal(source.phase,'idle');
+  assert.equal(source.gpsSource,'unit','latest recorder must use structured GPS');
   assert.equal(source.lastLiveMs,0,'an idle real recorder must not invent GPS');
   assert.ok(!JSON.stringify(messages).includes(token),'recorder token leaked to viewer');
   assert.ok(!JSON.stringify(frames).includes(token),'recorder token leaked to host messages');assert.ok(!stderr.includes(token));

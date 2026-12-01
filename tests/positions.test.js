@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PositionStore, normalize, unitKey } from "../positions.js";
+import { PositionStore, normalize, unitKey, positionTopics } from "../positions.js";
 import { PositionMap, project, unproject } from "../map.js";
 
 const fix = (p = {}) => ({ system: "metro", unit: 12, lat: 38.9, lon: -77, time: 1700000000000, ...p });
@@ -93,4 +93,18 @@ test('upstream standalone packet GPS without a talkgroup is ingested alongside v
   const fixes=store.trail(unitKey({system:'city',unit:42}));
   assert.equal(fixes.length,2);assert.equal(fixes[0].talkgroup,20);assert.equal(fixes[1].talkgroup,null);
   assert.equal(fixes[1].time,receivedAt);assert.equal(fixes[1].protocol,'dmr');
+});
+
+test('structured unit positions retain precision/time and ignore unrelated/future unit events and duplicate logs', () => {
+ const store = new PositionStore();
+ const rec = {version:'0.6.0', config:{systems:[{shortName:'city',type:'tetra'}]}};
+ const event = {kind:'position',short_name:'city',unit:42,lat:38.123456789,lon:-77.987654321,time:1700000000.123,talkgroup:null,tag:'Engine 42'};
+ store.ingest({type:'unitEvent',event},{rec});
+ store.ingest({type:'unitEvent',event:{...event,kind:'future-kind'}},{rec});
+ store.ingest({type:'log',lines:[{kind:'position',system:'city',time:1700000000.123,text:'Unit 42 at 38.12346, -77.98765'}]},{rec});
+ const fixes = store.trail(unitKey({system:'city',unit:42}));
+ assert.equal(fixes.length,1);assert.equal(fixes[0].lat,event.lat);assert.equal(fixes[0].lon,event.lon);
+ assert.equal(fixes[0].time,event.time*1000);assert.equal(fixes[0].protocol,'tetra');assert.equal(fixes[0].talkgroup,null);assert.equal(fixes[0].name,'Engine 42');
+ for(const version of ['0.6.0','v0.6.0','0.7.1','1.0.0'])assert.deepEqual(positionTopics(version),['unit']);
+ for(const version of ['0.5.3','v0.3.9-gps.1','unknown'])assert.deepEqual(positionTopics(version),['log']);
 });

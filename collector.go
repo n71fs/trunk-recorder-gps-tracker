@@ -27,6 +27,7 @@ type connectionGap struct {
 }
 type runtimeState struct {
 	connectionIssue string
+	structuredGPS   bool
 	nameRows        map[string][]unitNameRow
 	completeAliases map[string]bool
 	nameModes       map[string]string
@@ -61,7 +62,7 @@ func unitNameKey(system string, unit uint32) string {
 func (s *runtimeState) snapshot() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return map[string]any{"connectionIssue": s.connectionIssue, "connected": s.connected, "recorderVersion": s.recorderVersion, "phase": s.phase, "nowS": s.nowS, "config": s.config, "startedMs": s.startedMs, "connectedMs": s.connectedMs, "disconnectedMs": s.disconnectedMs, "lastMessageMs": s.lastMessageMs, "lastLiveMs": s.lastLiveMs, "lastSavedMs": s.lastSavedMs, "reconnects": s.reconnects, "gaps": append([]connectionGap{}, s.gaps...)}
+	return map[string]any{"gpsSource": map[bool]string{true: "unit", false: "log"}[s.structuredGPS], "connectionIssue": s.connectionIssue, "connected": s.connected, "recorderVersion": s.recorderVersion, "phase": s.phase, "nowS": s.nowS, "config": s.config, "startedMs": s.startedMs, "connectedMs": s.connectedMs, "disconnectedMs": s.disconnectedMs, "lastMessageMs": s.lastMessageMs, "lastLiveMs": s.lastLiveMs, "lastSavedMs": s.lastSavedMs, "reconnects": s.reconnects, "gaps": append([]connectionGap{}, s.gaps...)}
 }
 func (s *runtimeState) setConnected(connected bool) {
 	s.mu.Lock()
@@ -74,6 +75,25 @@ func (s *runtimeState) setConnected(connected bool) {
 	}
 	s.connected = connected
 	s.mu.Unlock()
+}
+
+func structuredGPSVersion(version string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(version, "v"), "%d.%d.", &major, &minor); err != nil {
+		return false
+	}
+	return major > 0 || (major == 0 && minor >= 6)
+}
+
+type unitPositionEvent struct {
+	Kind      string   `json:"kind"`
+	System    string   `json:"short_name"`
+	Unit      uint32   `json:"unit"`
+	Lat       *float64 `json:"lat"`
+	Lon       *float64 `json:"lon"`
+	Time      *float64 `json:"time"`
+	Talkgroup uint32   `json:"talkgroup"`
+	Tag       string   `json:"tag"`
 }
 
 var positionLine = regexp.MustCompile(`^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)(?: \(TG (\d+)\))?$`)
@@ -120,8 +140,9 @@ func (s *runtimeState) decode(data []byte, now time.Time) ([]Fix, error) {
 			TimeS  float64  `json:"timeS"`
 			Time   *float64 `json:"time"`
 		} `json:"lines"`
-		Entries []callEntry `json:"entries"`
-		Entry   callEntry   `json:"entry"`
+		Event   unitPositionEvent `json:"event"`
+		Entries []callEntry       `json:"entries"`
+		Entry   callEntry         `json:"entry"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
@@ -133,6 +154,7 @@ func (s *runtimeState) decode(data []byte, now time.Time) ([]Fix, error) {
 	switch m.Type {
 	case "hello":
 		s.recorderVersion = m.Version
+		s.structuredGPS = structuredGPSVersion(m.Version)
 		s.connectionIssue = ""
 		if !s.connected {
 			s.connectedMs = now.UnixMilli()
@@ -254,7 +276,20 @@ func (s *runtimeState) decode(data []byte, now time.Time) ([]Fix, error) {
 				}
 			}
 		}
+	case "unitEvent":
+		e := m.Event
+		if e.Kind != "position" || e.Lat == nil || e.Lon == nil || e.Time == nil || math.IsNaN(*e.Time) || math.IsInf(*e.Time, 0) || *e.Time <= 0 || *e.Time > 8640000000000 {
+			break
+		}
+		f := Fix{System: e.System, Unit: e.Unit, Lat: *e.Lat, Lon: *e.Lon, Time: int64(*e.Time * 1000), Talkgroup: e.Talkgroup, Name: e.Tag, Protocol: s.protocols[e.System], Origin: "live", EstimatedTime: true}
+		if f.valid() {
+			s.lastLiveMs = now.UnixMilli()
+			fixes = append(fixes, f)
+		}
 	case "log":
+		if s.structuredGPS {
+			break
+		}
 		for _, line := range m.Lines {
 			if line.Kind != "position" {
 				continue
@@ -322,8 +357,13 @@ func (a *application) collect(ctx context.Context) {
 		}
 		conn, response, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: headers})
 		issue := "network"
-		if response != nil && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
-			issue = "authentication"
+		if response != nil {
+			if response.StatusCode == http.StatusUnauthorized {
+				issue = "authentication"
+			}
+			if response.StatusCode == http.StatusForbidden {
+				issue = "refused"
+			}
 		}
 		stopDial()
 		if err == nil {
@@ -361,6 +401,11 @@ func (a *application) collect(ctx context.Context) {
 				}
 				json.Unmarshal(data, &msg)
 				if msg.Type == "hello" {
+					if structuredGPSVersion(a.state.snapshot()["recorderVersion"].(string)) {
+						if e := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"subscribe","topics":["unit"]}`)); e != nil {
+							err = e
+						}
+					}
 					delay = 500 * time.Millisecond
 					if a.config.BackfillHours > 0 {
 						for _, capability := range msg.Capabilities {
@@ -379,7 +424,7 @@ func (a *application) collect(ctx context.Context) {
 				if msg.Type == "callsResult" && msg.ID == backfillID {
 					backfillPages++
 					if msg.Error != "" {
-						a.output.send(map[string]any{"type": "log", "level": "warn", "message": "Recorded GPS backfill unavailable: " + msg.Error})
+						a.output.warning("Recorded GPS backfill unavailable: " + msg.Error)
 					} else if msg.Next != "" && backfillPages < 100 && !seen[msg.Next] {
 						seen[msg.Next] = true
 						backfillID++
@@ -388,7 +433,7 @@ func (a *application) collect(ctx context.Context) {
 							err = e
 						}
 					} else if msg.Next != "" {
-						a.output.send(map[string]any{"type": "log", "level": "warn", "message": "Recorded GPS backfill stopped at the page limit or a repeated cursor; live collection continues"})
+						a.output.warning("Recorded GPS backfill stopped at the page limit or a repeated cursor; live collection continues")
 					}
 				}
 				if msg.Type == "unitAlias" || msg.Type == "units" || msg.Type == "unitNames" || msg.Type == "unitNameEdited" || msg.Type == "hello" || msg.Type == "config" {
@@ -413,6 +458,8 @@ func (a *application) collect(ctx context.Context) {
 		}
 		if issue == "authentication" {
 			a.output.status("warning", "Recorder access denied. Set a valid View/listen Recorder access token in GPS history settings; retrying automatically.")
+		} else if issue == "refused" {
+			a.output.status("warning", "Recorder refused the connection. Check Recorder URL, allowed hostname/origin in TR Pro Access settings, and proxy rules; retrying automatically.")
 		} else {
 			a.output.status("warning", fmt.Sprintf("Recorder connection unavailable; retrying %s. Check Recorder URL if the recorder uses a custom port.", a.config.RecorderURL))
 		}

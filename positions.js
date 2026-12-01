@@ -36,10 +36,20 @@ export const recordedPositions = {
   },
 };
 
+export function positionTopics(version) {
+  const match = /^v?(\d+)\.(\d+)\./.exec(version || '');
+  return match && (Number(match[1]) > 0 || Number(match[2]) >= 6) ? ['unit'] : ['log'];
+}
 export const livePositions = {
   id: "position-log",
   read(message, { rec, receivedAt = Date.now() }) {
-    if (message.type !== "log") return [];
+    if (message.type === 'unitEvent') {
+      const e = message.event;
+      if (!e || e.kind !== 'position' || !Number.isFinite(e.time) || e.time <= 0) return [];
+      return [{system:e.short_name, unit:e.unit, lat:e.lat, lon:e.lon, time:e.time*1000,
+        talkgroup:e.talkgroup ?? null, name:e.tag || '', protocol:protocolFor(e.short_name,rec), origin:'live', estimatedTime:true}];
+    }
+    if (message.type !== "log" || positionTopics(rec.version)[0] === 'unit') return [];
     return (message.lines ?? []).flatMap((line) => {
       if (line.kind !== "position" || !line.system) return [];
       const match = /^Unit (\d+) at (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)(?: \(TG (\d+)\))?$/.exec(line.text);

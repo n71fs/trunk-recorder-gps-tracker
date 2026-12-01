@@ -35,6 +35,7 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){co
   assert.match(await page.locator('#details').textContent(),/38\.90000/);assert.match(await page.locator('#details').textContent(),/Rescue 42/);
   await page.waitForFunction(()=>document.querySelector('#collection-status').textContent.includes('listening for decoded GPS'));
   assert.match(await page.locator('#plugin-connection-details').textContent(),/127\.0\.0\.1:/);
+  assert.match(await page.locator('#plugin-connection-details').textContent(),/Structured position events/);
   const info=await fetch(url.origin+'/api/gps/connection',{headers:{Authorization:'Bearer '+token}}).then(r=>r.json());
   assert.equal(info.localOnly,true);assert.equal(info.recorderOrigin,recorderURL);assert.ok(!JSON.stringify(info).includes(token));
   await page.locator('#copy-dashboard').click();

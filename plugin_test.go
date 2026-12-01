@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -456,4 +457,63 @@ func TestRecorderAuthentication(t *testing.T) {
 			t.Fatal("source credential exposed to viewers")
 		}
 	}
+}
+
+func TestStructuredUnitPositions(t *testing.T) {
+	for _, version := range []string{"0.6.0", "v0.6.0", "0.7.1", "1.0.0"} {
+		if !structuredGPSVersion(version) {
+			t.Fatal(version)
+		}
+	}
+	for _, version := range []string{"0.5.3", "v0.3.9-gps.1", "unknown"} {
+		if structuredGPSVersion(version) {
+			t.Fatal(version)
+		}
+	}
+	s := newState()
+	now := time.Now()
+	for _, message := range []string{`{"type":"config","config":{"systems":[{"shortName":"city","type":"tetra"}]}}`, `{"type":"hello","version":"0.6.0"}`} {
+		if _, err := s.decode([]byte(message), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := `{"type":"unitEvent","event":{"system":0,"system_id":1,"short_name":"city","kind":"position","unit":42,"lat":38.123456789,"lon":-77.987654321,"time":1700000000.123,"talkgroup":null,"tag":"Engine 42","future_field":"ignored"}}`
+	fixes, err := s.decode([]byte(raw), now)
+	if err != nil || len(fixes) != 1 {
+		t.Fatal(fixes, err)
+	}
+	f := fixes[0]
+	if f.Lat != 38.123456789 || f.Lon != -77.987654321 || f.Time != 1700000000123 || f.Talkgroup != 0 || f.Protocol != "tetra" || f.Name != "Engine 42" || !f.EstimatedTime {
+		t.Fatal(f)
+	}
+	for _, message := range []string{strings.Replace(raw, `"position"`, `"future-kind"`, 1), strings.Replace(raw, `"lat":38.123456789,`, "", 1), strings.Replace(raw, `"time":1700000000.123`, `"time":-1`, 1), `{"type":"log","lines":[{"kind":"position","system":"city","text":"Unit 42 at 38.12346, -77.98765"}]}`} {
+		got, err := s.decode([]byte(message), now)
+		if err != nil || len(got) != 0 {
+			t.Fatal("unexpected observation", got, err)
+		}
+	}
+}
+
+func TestHostWarningSpellings(t *testing.T) {
+	for _, tc := range []struct{ version, level string }{{"0.5.3", "warn"}, {"0.6.0", "warning"}} {
+		var b bytes.Buffer
+		out := protocolOutput{encoder: json.NewEncoder(&b), canonicalWarnings: structuredGPSVersion(tc.version)}
+		out.warning("backfill unavailable")
+		var message map[string]any
+		if err := json.Unmarshal(b.Bytes(), &message); err != nil || message["level"] != tc.level {
+			t.Fatal(message, err)
+		}
+	}
+}
+
+func TestRecorderHostRefusal(t *testing.T) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "Refused unlisted Host", 403) }))
+	defer source.Close()
+	raw, _ := json.Marshal(map[string]any{"recorder_url": source.URL, "listen": "127.0.0.1:0"})
+	app, err := startApplication(context.Background(), configFor(t, string(raw)), t.TempDir(), &protocolOutput{encoder: json.NewEncoder(io.Discard)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.close()
+	eventually(t, func() bool { return app.state.snapshot()["connectionIssue"] == "refused" })
 }
